@@ -1,20 +1,23 @@
+import os
 import psycopg2
 
-MOT_DE_PASSE_POSTGRES = "Gladiator2"
+MOT_DE_PASSE_LOCAL = "Gladiator2"
 
 def get_db_connection():
+    database_url = os.environ.get("DATABASE_URL")
+    if database_url:
+        return psycopg2.connect(database_url)
+    
     return psycopg2.connect(
         host="localhost",
         database="wifi_db",
         user="postgres",
-        password=MOT_DE_PASSE_POSTGRES
+        password=MOT_DE_PASSE_LOCAL
     )
 
-def evoluer_bdd_mobile():
+def init_all_tables():
     conn = get_db_connection()
     cur = conn.cursor()
-    
-    # 1. Table des clients (Téléphone + Code PIN à 4 chiffres)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS clients (
             id SERIAL PRIMARY KEY,
@@ -22,23 +25,70 @@ def evoluer_bdd_mobile():
             pin VARCHAR(4) NOT NULL,
             date_inscription TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS tickets (
+            id SERIAL PRIMARY KEY,
+            code VARCHAR(10) UNIQUE NOT NULL,
+            duree_minutes INT NOT NULL,
+            est_utilise BOOLEAN DEFAULT FALSE,
+            date_creation TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            heure_expiration TIMESTAMP,
+            ip_appareil VARCHAR(50),
+            prix_fcfa INT DEFAULT 0,
+            operateur VARCHAR(20),
+            telephone_client VARCHAR(20)
+        );
     """)
-    
-    # 2. On ajoute le prix et le propriétaire du ticket dans la table tickets
-    cur.execute("""
-        ALTER TABLE tickets 
-        ADD COLUMN IF NOT EXISTS prix_fcfa INT DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS operateur VARCHAR(20),
-        ADD COLUMN IF NOT EXISTS telephone_client VARCHAR(20);
-    """)
-    
     conn.commit()
     cur.close()
     conn.close()
-    print("✅ Base de données mise à jour pour l'application mobile & Mobile Money !")
 
-if __name__ == "__main__":
-    evoluer_bdd_mobile()
+
+
+
+
+
+
+# import psycopg2
+
+# MOT_DE_PASSE_POSTGRES = "Gladiator2"
+
+# def get_db_connection():
+#     return psycopg2.connect(
+#         host="localhost",
+#         database="wifi_db",
+#         user="postgres",
+#         password=MOT_DE_PASSE_POSTGRES
+#     )
+
+# def evoluer_bdd_mobile():
+#     conn = get_db_connection()
+#     cur = conn.cursor()
+    
+#     # 1. Table des clients (Téléphone + Code PIN à 4 chiffres)
+#     cur.execute("""
+#         CREATE TABLE IF NOT EXISTS clients (
+#             id SERIAL PRIMARY KEY,
+#             telephone VARCHAR(20) UNIQUE NOT NULL,
+#             pin VARCHAR(4) NOT NULL,
+#             date_inscription TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+#         );
+#     """)
+    
+#     # 2. On ajoute le prix et le propriétaire du ticket dans la table tickets
+#     cur.execute("""
+#         ALTER TABLE tickets 
+#         ADD COLUMN IF NOT EXISTS prix_fcfa INT DEFAULT 0,
+#         ADD COLUMN IF NOT EXISTS operateur VARCHAR(20),
+#         ADD COLUMN IF NOT EXISTS telephone_client VARCHAR(20);
+#     """)
+    
+#     conn.commit()
+#     cur.close()
+#     conn.close()
+#     print("✅ Base de données mise à jour pour l'application mobile & Mobile Money !")
+
+# if __name__ == "__main__":
+#     evoluer_bdd_mobile()
 
 
 
