@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Caisse & Admin Wi-Fi</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f1f5f9; padding: 30px; max-width: 950px; margin: auto; }
+        .kpi { background: #0284c7; color: white; padding: 20px; border-radius: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
+        .box { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="kpi">
+        <div>
+            <h2 style="margin:0;">💰 Recettes Automatisées</h2>
+            <p style="margin:5px 0 0;">Paiements Mobile Money validés</p>
+        </div>
+        <div style="font-size: 28px; font-weight: bold;">{{ total_fcfa }} FCFA</div>
+    </div>
+
+    <div class="box">
+        <h3>📊 Historique des ventes & connexions</h3>
+        <table>
+            <tr>
+                <th>Client</th>
+                <th>Opérateur</th>
+                <th>Montant</th>
+                <th>Ticket</th>
+                <th>Forfait</th>
+                <th>Statut</th>
+            </tr>
+            {% for t in tickets %}
+            <tr>
+                <td><strong>{{ t[4] or 'Manuel' }}</strong></td>
+                <td>{{ t[3] or '-' }}</td>
+                <td><strong>{{ t[2] }} FCFA</strong></td>
+                <td>{{ t[0] }}</td>
+                <td>{{ t[1] }} min</td>
+                <td>
+                    {% if t[5] and t[5] > maintenant %}
+                        <span style="color: green; font-weight: bold;">Actif (jusqu'à {{ t[5].strftime('%H:%M') }})</span>
+                    {% else %}
+                        <span style="color: gray;">Terminé</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </table>
+    </div>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Accès Administrateur</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #2c3e50; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .box { background: white; padding: 30px; border-radius: 8px; width: 300px; text-align: center; }
+        input { width: 90%; padding: 10px; margin: 15px 0; border: 1px solid #ccc; border-radius: 5px; }
+        button { width: 100%; padding: 10px; background: #28a745; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .err { color: red; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h3>🔒 Espace Admin Wi-Fi</h3>
+        <form method="POST">
+            <input type="password" name="password" placeholder="Mot de passe admin" required>
+            <button type="submit">Entrer</button>
+        </form>
+        {% if erreur %}<p class="err">{{ erreur }}</p>{% endif %}
+    </div>
+</body>
+</html>

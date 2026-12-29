@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Connexion Wi-Fi</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f0f2f5; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .card { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 350px; text-align: center; }
+        input { width: 90%; padding: 12px; margin: 15px 0; border: 1px solid #ccc; border-radius: 5px; font-size: 16px; text-align: center; text-transform: uppercase; }
+        button { width: 100%; padding: 12px; background: #007bff; color: white; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; }
+        .msg { margin-top: 15px; padding: 15px; border-radius: 5px; font-weight: bold; }
+        .ok { background: #d4edda; color: #155724; }
+        .err { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>📶 Portail Wi-Fi</h2>
+        
+        {% if succes %}
+            <div class="msg ok">
+                <p>{{ message }}</p>
+                <p style="font-size: 18px;">⏱️ {{ temps_restant }}</p>
+            </div>
+            <p><a href="/">Actualiser le temps</a></p>
+        {% else %}
+            <p>Entrez votre code ticket pour accéder à Internet</p>
+            <form method="POST">
+                <input type="text" name="code" placeholder="Ex: A8K9P2" required>
+                <button type="submit">Se connecter</button>
+            </form>
+            {% if message %}
+                <div class="msg err">{{ message }}</div>
+            {% endif %}
+        {% endif %}
+    </div>
+</body>
+</html>
+
+
+
+
+
+# login
+{% comment %}<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Connexion Wi-Fi</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f0f2f5; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .card { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 350px; text-align: center; }
+        input { width: 90%; padding: 12px; margin: 15px 0; border: 1px solid #ccc; border-radius: 5px; font-size: 16px; text-align: center; text-transform: uppercase; }
+        button { width: 100%; padding: 12px; background: #007bff; color: white; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        .msg { margin-top: 15px; padding: 10px; border-radius: 5px; font-weight: bold; }
+        .ok { background: #d4edda; color: #155724; }
+        .err { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>📶 Portail Wi-Fi</h2>
+        <p>Entrez votre code ticket pour accéder à Internet</p>
+        
+        <form method="POST">
+            <input type="text" name="code" placeholder="Ex: TEST2026" required>
+            <button type="submit">Se connecter</button>
+        </form>
+
+        {% if message %}
+            <div class="msg {{ 'ok' if succes else 'err' }}">
+                {{ message }}
+            </div>
+        {% endif %}
+    </div>
+</body>
+</html> {% endcomment %}
+
+
+
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Administration Wi-Fi</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f8f9fa; padding: 30px; max-width: 900px; margin: auto; }
+        .box { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        select, button { padding: 10px; font-size: 15px; border-radius: 5px; }
+        button { background: #28a745; color: white; border: none; cursor: pointer; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h2>🛠️ Générateur de Tickets Wi-Fi</h2>
+        <form method="POST">
+            <label>Durée du forfait :</label>
+            <select name="duree">
+                <option value="1">Test rapide (1 min)</option>
+                <option value="60">1 Heure (60 min)</option>
+                <option value="180">3 Heures (180 min)</option>
+                <option value="1440">24 Heures (1 Jour)</option>
+            </select>
+            <button type="submit">+ Générer un ticket</button>
+        </form>
+    </div>
+
+    <div class="box">
+        <h3>📋 Suivi des connexions en temps réel</h3>
+        <table>
+            <tr>
+                <th>Code</th>
+                <th>Forfait</th>
+                <th>Statut</th>
+                <th>Appareil (IP)</th>
+                <th>Expire à</th>
+            </tr>
+            {% for t in tickets %}
+            <tr>
+                <td><strong>{{ t[0] }}</strong></td>
+                <td>{{ t[1] }} min</td>
+                <td>
+                    {% if not t[2] %}
+                        <span style="color: green; font-weight: bold;">Disponible</span>
+                    {% elif t[3] and t[3] > maintenant %}
+                        <span style="color: blue; font-weight: bold;">En cours</span>
+                    {% else %}
+                        <span style="color: red;">Expiré</span>
+                    {% endif %}
+                </td>
+                <td>{{ t[4] or '-' }}</td>
+                <td>{{ t[3].strftime('%H:%M:%S') if t[3] else '-' }}</td>
+            </tr>
+            {% endfor %}
+        </table>
+    </div>
+</body>
+</html>
+
+
+
+
+
+# admin
+
+{% comment %} <!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Administration Wi-Fi</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f8f9fa; padding: 30px; max-width: 800px; margin: auto; }
+        .box { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        select, button { padding: 10px; font-size: 15px; border-radius: 5px; }
+        button { background: #28a745; color: white; border: none; cursor: pointer; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; }
+        .badge-dispo { color: green; font-weight: bold; }
+        .badge-utilise { color: red; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h2>🛠️ Générateur de Tickets Wi-Fi</h2>
+        <form method="POST">
+            <label>Durée du forfait :</label>
+            <select name="duree">
+                <option value="60">1 Heure (60 min)</option>
+                <option value="180">3 Heures (180 min)</option>
+                <option value="1440">24 Heures (1 Jour)</option>
+            </select>
+            <button type="submit">+ Générer un ticket</button>
+        </form>
+    </div>
+
+    <div class="box">
+        <h3>📋 Liste des tickets</h3>
+        <table>
+            <tr>
+                <th>Code Ticket</th>
+                <th>Durée</th>
+                <th>Statut</th>
+                <th>Créé le</th>
+            </tr>
+            {% for t in tickets %}
+            <tr>
+                <td><strong>{{ t[0] }}</strong></td>
+                <td>{{ t[1] }} min</td>
+                <td>
+                    {% if t[2] %}
+                        <span class="badge-utilise">Utilisé</span>
+                    {% else %}
+                        <span class="badge-dispo">Disponible</span>
+                    {% endif %}
+                </td>
+                <td>{{ t[3].strftime('%d/%m/%Y %H:%M') }}</td>
+            </tr>
+            {% endfor %}
+        </table>
+    </div>
+</body>
+</html> {% endcomment %}
