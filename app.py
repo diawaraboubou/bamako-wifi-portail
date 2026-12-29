@@ -1,15 +1,31 @@
-from flask import Flask, render_template, request, redirect, url_for, session
+import os
+import time
+import hmac
+import hashlib
+import json
 import random
 import string
+import requests
 from datetime import datetime, timedelta
-from database import get_db_connection
+from flask import Flask, render_template, request, redirect, url_for, session
+from database import get_db_connection, init_all_tables
 from reseau import autoriser_appareil_sur_routeur
 
 app = Flask(__name__)
-app.secret_key = "cle_secrete_bamako_wifi_pro"
-MOT_DE_PASSE_ADMIN = "admin123"
+app.secret_key = os.environ.get("SECRET_KEY", "cle_secrete_bamako_wifi_pro")
+MOT_DE_PASSE_ADMIN = os.environ.get("ADMIN_PASSWORD", "Gladiator2027")
 
-# Catalogue des forfaits en FCFA
+# --- CONFIGURATION JƐMƐNIPAY (Variables Render) ---
+JEMENI_API_KEY = os.environ.get("JEMENI_API_KEY", "")          # Ex: pk_test_... ou pk_live_...
+JEMENI_ACCESS_TOKEN = os.environ.get("JEMENI_ACCESS_TOKEN", "")
+JEMENI_SECRET_KEY = os.environ.get("JEMENI_SECRET_KEY", "")
+
+with app.app_context():
+    try:
+        init_all_tables()
+    except Exception as e:
+        print("Info BDD :", e)
+
 FORFAITS = {
     "30": {"nom": "30 Minutes", "duree": 30, "prix": 100},
     "60": {"nom": "1 Heure", "duree": 60, "prix": 150},
@@ -18,10 +34,13 @@ FORFAITS = {
 }
 
 def generer_code(taille=6):
-    caracteres = string.ascii_uppercase + string.digits
-    return ''.join(random.choice(caracteres) for _ in range(taille))
+    return ''.join(random.choice(string.ascii_uppercase + string.digits) for _ in range(taille))
 
-# --- ROUTE 1 : ACCUEIL APP MOBILE (PIN 4 CHIFFRES + BOUTIQUE + CHRONO) ---
+def signer_requete_jemeni(timestamp, payload_str):
+    """Génère la signature de sécurité HMAC-SHA512 exigée par Jɛmɛnipay."""
+    message = f"{timestamp}.{payload_str}".encode("utf-8")
+    return hmac.new(JEMENI_SECRET_KEY.encode("utf-8"), message, hashlib.sha512).hexdigest()
+
 @app.route("/", methods=["GET", "POST"])
 def login():
     erreur = None
@@ -29,7 +48,6 @@ def login():
     conn = get_db_connection()
     cur = conn.cursor()
 
-    # Étape A : Connexion ou création de compte PIN 4 chiffres
     if request.method == "POST" and request.form.get("action") == "auth_pin":
         tel = request.form.get("telephone").strip()
         pin = request.form.get("pin").strip()
@@ -39,27 +57,21 @@ def login():
         else:
             cur.execute("SELECT id, pin FROM clients WHERE telephone = %s;", (tel,))
             client = cur.fetchone()
-            
             if client is None:
-                # Nouveau client : on crée son compte automatiquement !
                 cur.execute("INSERT INTO clients (telephone, pin) VALUES (%s, %s);", (tel, pin))
                 conn.commit()
                 session["client_tel"] = tel
             elif client[1] == pin:
-                # Client existant avec le bon PIN
                 session["client_tel"] = tel
             else:
                 erreur = "❌ Code PIN incorrect pour ce numéro."
 
-    # Si le client n'est pas encore identifié par son PIN, on affiche l'écran PIN
     if "client_tel" not in session:
         cur.close()
         conn.close()
         return render_template("login.html", etape="pin", erreur=erreur)
 
     tel_client = session["client_tel"]
-
-    # Vérifier si ce client a déjà un ticket en cours (non expiré)
     cur.execute("""
         SELECT code, heure_expiration, duree_minutes 
         FROM tickets 
@@ -67,7 +79,6 @@ def login():
         ORDER BY id DESC LIMIT 1;
     """, (tel_client, datetime.now()))
     ticket_actif = cur.fetchone()
-
     cur.close()
     conn.close()
 
@@ -78,7 +89,6 @@ def login():
 
     return render_template("login.html", etape="boutique", tel=tel_client, forfaits=FORFAITS)
 
-# --- ROUTE 2 : PAIEMENT MOBILE MONEY & GÉNÉRATION AUTOMATIQUE DU TICKET ---
 @app.route("/payer", methods=["POST"])
 def payer():
     if "client_tel" not in session:
@@ -86,18 +96,71 @@ def payer():
 
     tel_client = session["client_tel"]
     id_forfait = request.form.get("forfait")
-    operateur = request.form.get("operateur") # Orange Money, Moov Money ou Wave
+    operateur = request.form.get("operateur")
     ip_client = request.remote_addr
 
     if id_forfait not in FORFAITS:
         return redirect(url_for("login"))
 
     forfait = FORFAITS[id_forfait]
+    reference_cmd = f"WIFI-{generer_code(8)}"
+
+    # SI TES CLÉS JƐMƐNIPAY SONT CONFIGURÉES SUR RENDER :
+    if JEMENI_API_KEY and JEMENI_ACCESS_TOKEN and JEMENI_SECRET_KEY:
+        est_sandbox = JEMENI_API_KEY.startswith("pk_test_")
+        mode_url = "sandbox" if est_sandbox else "live"
+        url_api = f"https://jemeni.net/api/{mode_url}/payments"
+
+        payload = {
+            "customer_phone": "98745632" if est_sandbox else tel_client,
+            "amount": forfait["prix"],
+            "country_code": "ML",
+            "reference": reference_cmd,
+            "notifiable": True,
+            "lang": "fr",
+            "return_url": url_for("confirmation_paiement", ref=reference_cmd, forfait_id=id_forfait, op=operateur, _external=True)
+        }
+        payload_str = json.dumps(payload, separators=(',', ':'))
+        timestamp = str(int(time.time()))
+        signature = signer_requete_jemeni(timestamp, payload_str)
+
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "auth-apiKey": JEMENI_API_KEY,
+            "auth-timestamp": timestamp,
+            "auth-token": JEMENI_ACCESS_TOKEN,
+            "auth-signature": signature
+        }
+        if est_sandbox:
+            headers["sandbox"] = "true"
+
+        try:
+            rep = requests.post(url_api, data=payload_str, headers=headers, timeout=15).json()
+            # Si Jɛmɛnipay renvoie un lien de paiement hébergé (Checkout), on y redirige le client
+            checkout_url = rep.get("data", {}).get("checkout_url") or rep.get("checkout_url")
+            if checkout_url:
+                return redirect(checkout_url)
+        except Exception as e:
+            print("Erreur API Jɛmɛnipay :", e)
+
+    # MODE DÉMO IMMÉDIAT (si clés non encore renseignées)
+    return activer_ticket_apres_paiement(tel_client, id_forfait, operateur, ip_client)
+
+@app.route("/confirmation")
+def confirmation_paiement():
+    """Route de retour après validation du paiement par le client sur Jɛmɛnipay."""
+    id_forfait = request.args.get("forfait_id", "60")
+    operateur = request.args.get("op", "Mobile Money")
+    tel_client = session.get("client_tel", "Client_Jemeni")
+    ip_client = request.remote_addr
+    return activer_ticket_apres_paiement(tel_client, id_forfait, operateur, ip_client)
+
+def activer_ticket_apres_paiement(tel_client, id_forfait, operateur, ip_client):
+    forfait = FORFAITS[id_forfait]
     nouveau_code = generer_code()
     expiration = datetime.now() + timedelta(minutes=forfait["duree"])
 
-    # NOTE PAIEMENT RÉEL : Ici on appellera l'API CinetPay / PayDunya.
-    # Dès confirmation du paiement sur ton compte marchand (numéro masqué), on exécute la suite :
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -108,9 +171,7 @@ def payer():
     cur.close()
     conn.close()
 
-    # On ouvre l'accès Internet sur le routeur automatiquement !
     autoriser_appareil_sur_routeur(ip_client, nouveau_code, forfait["duree"])
-
     return redirect(url_for("login"))
 
 @app.route("/logout")
@@ -118,7 +179,6 @@ def logout():
     session.pop("client_tel", None)
     return redirect(url_for("login"))
 
-# --- ADMIN ---
 @app.route("/admin_login", methods=["GET", "POST"])
 def admin_login():
     erreur = None
@@ -129,18 +189,14 @@ def admin_login():
         erreur = "❌ Mot de passe incorrect."
     return render_template("admin_login.html", erreur=erreur)
 
-@app.route("/admin", methods=["GET", "POST"])
+@app.route("/admin")
 def admin():
     if not session.get("est_admin"):
         return redirect(url_for("admin_login"))
-
     conn = get_db_connection()
     cur = conn.cursor()
-
-    # Calcul du chiffre d'affaires total encaissé
     cur.execute("SELECT COALESCE(SUM(prix_fcfa), 0) FROM tickets WHERE est_utilise = TRUE;")
     total_fcfa = cur.fetchone()[0]
-
     cur.execute("SELECT code, duree_minutes, prix_fcfa, operateur, telephone_client, heure_expiration FROM tickets ORDER BY id DESC;")
     liste_tickets = cur.fetchall()
     cur.close()
@@ -149,6 +205,165 @@ def admin():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
+
+
+
+
+
+
+# from flask import Flask, render_template, request, redirect, url_for, session
+# import random
+# import string
+# from datetime import datetime, timedelta
+# from database import get_db_connection
+# from reseau import autoriser_appareil_sur_routeur
+
+# app = Flask(__name__)
+# app.secret_key = "cle_secrete_bamako_wifi_pro"
+# MOT_DE_PASSE_ADMIN = "admin123"
+
+# # Catalogue des forfaits en FCFA
+# FORFAITS = {
+#     "30": {"nom": "30 Minutes", "duree": 30, "prix": 100},
+#     "60": {"nom": "1 Heure", "duree": 60, "prix": 150},
+#     "180": {"nom": "3 Heures", "duree": 180, "prix": 300},
+#     "1440": {"nom": "24 Heures (Illimité)", "duree": 1440, "prix": 500},
+# }
+
+# def generer_code(taille=6):
+#     caracteres = string.ascii_uppercase + string.digits
+#     return ''.join(random.choice(caracteres) for _ in range(taille))
+
+# # --- ROUTE 1 : ACCUEIL APP MOBILE (PIN 4 CHIFFRES + BOUTIQUE + CHRONO) ---
+# @app.route("/", methods=["GET", "POST"])
+# def login():
+#     erreur = None
+#     ip_client = request.remote_addr
+#     conn = get_db_connection()
+#     cur = conn.cursor()
+
+#     # Étape A : Connexion ou création de compte PIN 4 chiffres
+#     if request.method == "POST" and request.form.get("action") == "auth_pin":
+#         tel = request.form.get("telephone").strip()
+#         pin = request.form.get("pin").strip()
+
+#         if len(pin) != 4 or not pin.isdigit():
+#             erreur = "❌ Le code PIN doit contenir exactement 4 chiffres."
+#         else:
+#             cur.execute("SELECT id, pin FROM clients WHERE telephone = %s;", (tel,))
+#             client = cur.fetchone()
+            
+#             if client is None:
+#                 # Nouveau client : on crée son compte automatiquement !
+#                 cur.execute("INSERT INTO clients (telephone, pin) VALUES (%s, %s);", (tel, pin))
+#                 conn.commit()
+#                 session["client_tel"] = tel
+#             elif client[1] == pin:
+#                 # Client existant avec le bon PIN
+#                 session["client_tel"] = tel
+#             else:
+#                 erreur = "❌ Code PIN incorrect pour ce numéro."
+
+#     # Si le client n'est pas encore identifié par son PIN, on affiche l'écran PIN
+#     if "client_tel" not in session:
+#         cur.close()
+#         conn.close()
+#         return render_template("login.html", etape="pin", erreur=erreur)
+
+#     tel_client = session["client_tel"]
+
+#     # Vérifier si ce client a déjà un ticket en cours (non expiré)
+#     cur.execute("""
+#         SELECT code, heure_expiration, duree_minutes 
+#         FROM tickets 
+#         WHERE telephone_client = %s AND heure_expiration > %s 
+#         ORDER BY id DESC LIMIT 1;
+#     """, (tel_client, datetime.now()))
+#     ticket_actif = cur.fetchone()
+
+#     cur.close()
+#     conn.close()
+
+#     if ticket_actif:
+#         reste = ticket_actif[1] - datetime.now()
+#         minutes_restantes = max(1, int(reste.total_seconds() // 60))
+#         return render_template("login.html", etape="connecte", tel=tel_client, code=ticket_actif[0], minutes=minutes_restantes, ip=ip_client)
+
+#     return render_template("login.html", etape="boutique", tel=tel_client, forfaits=FORFAITS)
+
+# # --- ROUTE 2 : PAIEMENT MOBILE MONEY & GÉNÉRATION AUTOMATIQUE DU TICKET ---
+# @app.route("/payer", methods=["POST"])
+# def payer():
+#     if "client_tel" not in session:
+#         return redirect(url_for("login"))
+
+#     tel_client = session["client_tel"]
+#     id_forfait = request.form.get("forfait")
+#     operateur = request.form.get("operateur") # Orange Money, Moov Money ou Wave
+#     ip_client = request.remote_addr
+
+#     if id_forfait not in FORFAITS:
+#         return redirect(url_for("login"))
+
+#     forfait = FORFAITS[id_forfait]
+#     nouveau_code = generer_code()
+#     expiration = datetime.now() + timedelta(minutes=forfait["duree"])
+
+#     # NOTE PAIEMENT RÉEL : Ici on appellera l'API CinetPay / PayDunya.
+#     # Dès confirmation du paiement sur ton compte marchand (numéro masqué), on exécute la suite :
+#     conn = get_db_connection()
+#     cur = conn.cursor()
+#     cur.execute("""
+#         INSERT INTO tickets (code, duree_minutes, est_utilise, heure_expiration, ip_appareil, prix_fcfa, operateur, telephone_client)
+#         VALUES (%s, %s, TRUE, %s, %s, %s, %s, %s);
+#     """, (nouveau_code, forfait["duree"], expiration, ip_client, forfait["prix"], operateur, tel_client))
+#     conn.commit()
+#     cur.close()
+#     conn.close()
+
+#     # On ouvre l'accès Internet sur le routeur automatiquement !
+#     autoriser_appareil_sur_routeur(ip_client, nouveau_code, forfait["duree"])
+
+#     return redirect(url_for("login"))
+
+# @app.route("/logout")
+# def logout():
+#     session.pop("client_tel", None)
+#     return redirect(url_for("login"))
+
+# # --- ADMIN ---
+# @app.route("/admin_login", methods=["GET", "POST"])
+# def admin_login():
+#     erreur = None
+#     if request.method == "POST":
+#         if request.form.get("password") == MOT_DE_PASSE_ADMIN:
+#             session["est_admin"] = True
+#             return redirect(url_for("admin"))
+#         erreur = "❌ Mot de passe incorrect."
+#     return render_template("admin_login.html", erreur=erreur)
+
+# @app.route("/admin", methods=["GET", "POST"])
+# def admin():
+#     if not session.get("est_admin"):
+#         return redirect(url_for("admin_login"))
+
+#     conn = get_db_connection()
+#     cur = conn.cursor()
+
+#     # Calcul du chiffre d'affaires total encaissé
+#     cur.execute("SELECT COALESCE(SUM(prix_fcfa), 0) FROM tickets WHERE est_utilise = TRUE;")
+#     total_fcfa = cur.fetchone()[0]
+
+#     cur.execute("SELECT code, duree_minutes, prix_fcfa, operateur, telephone_client, heure_expiration FROM tickets ORDER BY id DESC;")
+#     liste_tickets = cur.fetchall()
+#     cur.close()
+#     conn.close()
+#     return render_template("admin.html", tickets=liste_tickets, total_fcfa=total_fcfa, maintenant=datetime.now())
+
+# if __name__ == "__main__":
+#     app.run(host="0.0.0.0", port=5000, debug=True)
+
+
 
 
 
